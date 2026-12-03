@@ -9,6 +9,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.senkron.data.drive.GoogleDriveManager
+import com.example.senkron.data.notification.SyncNotificationHelper
 import com.example.senkron.data.repository.FileFilterHelper
 import java.util.concurrent.TimeUnit
 
@@ -22,23 +23,48 @@ class AutoSyncWorker(
         val signedInAccount = driveManager.getSignedInAccount()
 
         if (signedInAccount == null) {
-            // Kullanıcı giriş yapmamışsa çalışmayı sonlandır
             return Result.failure()
         }
 
         try {
-            // Fotoğraflar hariç tüm dosyaları tıkla/tara
             val syncableFiles = FileFilterHelper.getSyncableFilesFromMediaStore(applicationContext)
-                .filter { !FileFilterHelper.isPhoto(it.name, it.mimeType) }
+                .filter { FileFilterHelper.isSyncableDocument(it.name, it.mimeType) }
 
+            val totalFiles = syncableFiles.size
             var successCount = 0
-            for (file in syncableFiles) {
-                val driveFileId = driveManager.uploadFile(signedInAccount, file)
+
+            for (i in syncableFiles.indices) {
+                val file = syncableFiles[i]
+                val currentIndex = i + 1
+
+                SyncNotificationHelper.showProgressNotification(
+                    context = applicationContext,
+                    currentFileIndex = currentIndex,
+                    totalFiles = totalFiles,
+                    currentFileName = file.name,
+                    fileProgressPercent = 0
+                )
+
+                val driveFileId = driveManager.uploadFile(
+                    account = signedInAccount,
+                    syncedFile = file,
+                    onProgress = { percent ->
+                        SyncNotificationHelper.showProgressNotification(
+                            context = applicationContext,
+                            currentFileIndex = currentIndex,
+                            totalFiles = totalFiles,
+                            currentFileName = file.name,
+                            fileProgressPercent = percent
+                        )
+                    }
+                )
+
                 if (driveFileId != null) {
                     successCount++
                 }
             }
 
+            SyncNotificationHelper.showCompletedNotification(applicationContext, successCount)
             return Result.success()
         } catch (e: Exception) {
             e.printStackTrace()

@@ -100,12 +100,13 @@ class GoogleDriveManager(private val context: Context) {
     }
 
     /**
-     * Tek bir dosyayı hedef Google Drive klasörüne yükler.
+     * Tek bir dosyayı hedef Google Drive klasörüne yükler ve ilerleme yüzdesini bildirir.
      */
     suspend fun uploadFile(
         account: GoogleSignInAccount,
         syncedFile: SyncedFile,
-        folderName: String = DEFAULT_DRIVE_FOLDER_NAME
+        folderName: String = DEFAULT_DRIVE_FOLDER_NAME,
+        onProgress: (Int) -> Unit = {}
     ): String? = withContext(Dispatchers.IO) {
         try {
             val driveService = getDriveService(account)
@@ -114,7 +115,6 @@ class GoogleDriveManager(private val context: Context) {
 
             if (!localFile.exists()) return@withContext null
 
-            // Drive'da aynı isimde dosya var mı kontrol et
             val query = "'$parentFolderId' in parents and name = '${syncedFile.name}' and trashed = false"
             val result = driveService.files().list()
                 .setQ(query)
@@ -122,27 +122,35 @@ class GoogleDriveManager(private val context: Context) {
                 .execute()
 
             val existingFiles = result.files
-
             val mediaContent = FileContent(syncedFile.mimeType, localFile)
 
             if (!existingFiles.isNullOrEmpty()) {
-                // Var olan dosyayı güncelle
                 val existingFileId = existingFiles[0].id
-                val updatedFile = driveService.files().update(existingFileId, null, mediaContent)
+                val updateRequest = driveService.files().update(existingFileId, null, mediaContent)
                     .setFields("id")
-                    .execute()
+
+                updateRequest.mediaHttpUploader?.setProgressListener { uploader ->
+                    val percent = (uploader.progress * 100).toInt()
+                    onProgress(percent)
+                }
+
+                val updatedFile = updateRequest.execute()
                 return@withContext updatedFile.id
             } else {
-                // Yeni dosya olarak yükle
                 val fileMetadata = DriveFile().apply {
                     name = syncedFile.name
                     parents = listOf(parentFolderId)
                 }
 
-                val uploadedFile = driveService.files().create(fileMetadata, mediaContent)
+                val createRequest = driveService.files().create(fileMetadata, mediaContent)
                     .setFields("id")
-                    .execute()
 
+                createRequest.mediaHttpUploader?.setProgressListener { uploader ->
+                    val percent = (uploader.progress * 100).toInt()
+                    onProgress(percent)
+                }
+
+                val uploadedFile = createRequest.execute()
                 return@withContext uploadedFile.id
             }
         } catch (e: Exception) {
@@ -152,7 +160,7 @@ class GoogleDriveManager(private val context: Context) {
     }
 
     /**
-     * Kullanıcıyı doğrudan Google Drive uygulamasına veya web klasörüne yönlendirir.
+     * Kullanıcıyı doğrudan Google Drive uygulamasına yönlendirir.
      */
     fun openGoogleDriveFolder(account: GoogleSignInAccount) {
         try {
@@ -163,7 +171,6 @@ class GoogleDriveManager(private val context: Context) {
             }
             context.startActivity(intent)
         } catch (e: Exception) {
-            // Google Drive uygulaması yoksa tarayıcıda aç
             val browserIntent = Intent(
                 Intent.ACTION_VIEW,
                 Uri.parse("https://drive.google.com/drive/my-drive")

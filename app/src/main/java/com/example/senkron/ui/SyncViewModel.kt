@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.senkron.data.drive.GoogleDriveManager
 import com.example.senkron.data.model.SyncStatus
 import com.example.senkron.data.model.SyncedFile
+import com.example.senkron.data.notification.SyncNotificationHelper
 import com.example.senkron.data.repository.FileFilterHelper
 import com.example.senkron.worker.AutoSyncWorker
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount
@@ -97,18 +98,42 @@ class SyncViewModel : ViewModel() {
             val currentFiles = uiState.value.syncableFiles
             val updatedList = currentFiles.toMutableList()
             val folderName = uiState.value.targetFolderName
+            val totalFiles = updatedList.size
 
             var uploadedCount = 0
             for (i in updatedList.indices) {
                 val file = updatedList[i]
                 if (file.syncStatus != SyncStatus.SYNCED) {
+                    val currentIndex = i + 1
+
+                    SyncNotificationHelper.showProgressNotification(
+                        context = context,
+                        currentFileIndex = currentIndex,
+                        totalFiles = totalFiles,
+                        currentFileName = file.name,
+                        fileProgressPercent = 0
+                    )
+
                     _uiState.update {
-                        it.copy(syncStatusMessage = "Yükleniyor: ${file.name}")
+                        it.copy(syncStatusMessage = "($currentIndex/$totalFiles) Yükleniyor: ${file.name}")
                     }
                     updatedList[i] = file.copy(syncStatus = SyncStatus.UPLOADING)
                     _uiState.update { it.copy(syncableFiles = updatedList.toList()) }
 
-                    val driveId = driveManager.uploadFile(account, file, folderName)
+                    val driveId = driveManager.uploadFile(
+                        account = account,
+                        syncedFile = file,
+                        folderName = folderName,
+                        onProgress = { percent ->
+                            SyncNotificationHelper.showProgressNotification(
+                                context = context,
+                                currentFileIndex = currentIndex,
+                                totalFiles = totalFiles,
+                                currentFileName = file.name,
+                                fileProgressPercent = percent
+                            )
+                        }
+                    )
 
                     if (driveId != null) {
                         updatedList[i] = file.copy(
@@ -122,6 +147,8 @@ class SyncViewModel : ViewModel() {
                     _uiState.update { it.copy(syncableFiles = updatedList.toList()) }
                 }
             }
+
+            SyncNotificationHelper.showCompletedNotification(context, uploadedCount)
 
             val dateFormat = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
             val nowStr = dateFormat.format(Date())
